@@ -10,8 +10,8 @@
 <meta property="og:title" content="Amigo Secreto de la Familia">
 <meta property="og:description" content="Gira la ruleta de Cachupín y descubre a quién le toca tu regalo.">
 <meta property="og:image" content="https://felipeverallanos-cmd.github.io/eventos-alto/familia/amigo-secreto/familia.jpg">
-<meta property="og:image:width" content="1600">
-<meta property="og:image:height" content="1000">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="800">
 <meta property="og:url" content="https://felipeverallanos-cmd.github.io/eventos-alto/familia/amigo-secreto/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Amigo Secreto de la Familia">
@@ -66,7 +66,7 @@ body {
   position: relative;
   border-radius: var(--radius);
   overflow: hidden;
-  aspect-ratio: 4 / 1;
+  aspect-ratio: 3 / 1;
   max-height: 220px;
   background: linear-gradient(145deg, #7a1c1c 0%, #5a1a22 42%, #1e5c3a 100%);
   box-shadow: var(--shadow), 0 0 0 3px var(--gold-soft);
@@ -549,6 +549,43 @@ textarea { min-height: 110px; resize: vertical; }
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+
+  /* Personas que no participan en este sorteo (variantes de escritura incluidas). */
+  var DESCARTADOS = {
+    tomy: 1, tommy: 1, tomi: 1,
+    leo: 1,
+    checho: 1,
+    larinka: 1, larinca: 1,
+    ignacio: 1
+  };
+  function isDescartado(name) {
+    var s = slugify(name);
+    if (!s) return false;
+    if (DESCARTADOS[s]) return true;
+    var first = s.split("-")[0];
+    return !!(first && DESCARTADOS[first]);
+  }
+  function sinDescartados(list) {
+    return (list || []).filter(function (nm) { return !isDescartado(nm); });
+  }
+  function assignmentTieneDescartado(tokens, names) {
+    if (sinDescartados(names).length !== (names || []).length) return true;
+    if (!tokens) return false;
+    try {
+      var keys = Object.keys(tokens);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (isDescartado(k)) return true;
+        var d = decodeResult(tokens[k]);
+        if (isDescartado(d.n) || isDescartado(d.a)) return true;
+        if (d.l && d.l.some(isDescartado)) return true;
+      }
+    } catch (e) {
+      return true;
+    }
+    return false;
+  }
+
   function initials(name) {
     var parts = String(name || "").trim().split(/\s+/).filter(Boolean);
     if (!parts.length) return "?";
@@ -661,6 +698,7 @@ textarea { min-height: 110px; resize: vertical; }
     String(text || "").split(/\r?\n/).forEach(function (line) {
       var nm = line.replace(/\s+/g, " ").trim();
       if (!nm) return;
+      if (isDescartado(nm)) return;
       var key = nm.toLowerCase();
       if (seen[key]) return;
       seen[key] = true;
@@ -672,6 +710,7 @@ textarea { min-height: 110px; resize: vertical; }
     return parseNamesFromText($("nameList").value);
   }
   function setNames(list) {
+    list = sinDescartados(list);
     $("nameList").value = list.join("\n");
     renderNameChips();
     fillExclusionSelects();
@@ -681,6 +720,10 @@ textarea { min-height: 110px; resize: vertical; }
   function addName(raw) {
     var nm = String(raw || "").replace(/\s+/g, " ").trim();
     if (!nm) return;
+    if (isDescartado(nm)) {
+      showErr("setupErr", "Esa persona no participa en este sorteo.");
+      return;
+    }
     var list = namesFromUI();
     var exists = list.some(function (x) { return x.toLowerCase() === nm.toLowerCase(); });
     if (exists) {
@@ -985,7 +1028,8 @@ textarea { min-height: 110px; resize: vertical; }
 
   function onDraw() {
     hideErr("setupErr");
-    var names = namesFromUI();
+    var names = sinDescartados(namesFromUI());
+    setNames(names);
     if (names.length < 2) {
       showErr("setupErr", "Agrega al menos dos nombres para armar el sorteo.");
       return;
@@ -1159,7 +1203,14 @@ textarea { min-height: 110px; resize: vertical; }
     if (e.key === "Enter") { e.preventDefault(); addName($("nameInput").value); }
   });
   $("nameList").addEventListener("input", function () {
-    pruneExclusions(namesFromUI());
+    var cleaned = namesFromUI();
+    var rawLines = $("nameList").value.split(/\r?\n/).map(function (line) {
+      return line.replace(/\s+/g, " ").trim();
+    }).filter(Boolean);
+    if (rawLines.some(isDescartado)) {
+      $("nameList").value = cleaned.join("\n");
+    }
+    pruneExclusions(cleaned);
     renderNameChips();
     fillExclusionSelects();
     renderSlugHelp();
@@ -1194,7 +1245,16 @@ textarea { min-height: 110px; resize: vertical; }
   var tok = tokenFromUrl();
   if (tok) {
     try {
-      startReveal(decodeResult(tok));
+      var revealed = decodeResult(tok);
+      if (isDescartado(revealed.n) || isDescartado(revealed.a) || (revealed.l && revealed.l.some(isDescartado))) {
+        $("viewOrganizer").hidden = true;
+        $("viewReveal").hidden = false;
+        $("hello").textContent = "Hola";
+        $("revealReady").hidden = true;
+        showErr("revealErr", "Este sorteo ya no vale porque cambió la lista de participantes. Pídele un link nuevo a quien armó el sorteo.");
+      } else {
+        startReveal(revealed);
+      }
     } catch (e) {
       $("viewOrganizer").hidden = true;
       $("viewReveal").hidden = false;
@@ -1207,16 +1267,23 @@ textarea { min-height: 110px; resize: vertical; }
 
   var stored = loadStore();
   if (stored) {
-    if (stored.names && stored.names.length) setNames(stored.names);
+    var namesOk = sinDescartados(stored.names || []);
+    if (namesOk.length) setNames(namesOk);
     if (stored.exclusions && stored.exclusions.length) {
-      exclusions = stored.exclusions;
+      exclusions = stored.exclusions.filter(function (p) {
+        return !isDescartado(p[0]) && !isDescartado(p[1]);
+      });
+      pruneExclusions(namesOk);
       renderExChips();
     }
     if (stored.budget) $("budget").value = stored.budget;
     if (stored.date) $("dateField").value = stored.date;
-    if (stored.tokens && stored.names && stored.names.length) {
-      var all = stored.names.every(function (nm) { return stored.tokens[nm]; });
-      if (all) showResults(stored.tokens, stored.names);
+    var tokensStale = assignmentTieneDescartado(stored.tokens, stored.names || []);
+    if (tokensStale) {
+      persistTokens(null);
+    } else if (stored.tokens && namesOk.length) {
+      var all = namesOk.every(function (nm) { return stored.tokens[nm]; });
+      if (all) showResults(stored.tokens, namesOk);
     }
   }
 })();
